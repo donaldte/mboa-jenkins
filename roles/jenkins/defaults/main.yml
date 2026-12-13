@@ -3,3 +3,4 @@ jenkins_admin: admin
 jenkins_domaine: "{{ inventory_hostname }}"
 jenkins_ouvrir_pare_feu: true
 jenkins_message: Jenkins
+jenkins_certificat_dossier: "/srv/pki/emis/{{ jenkins_domaine }}"

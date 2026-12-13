@@ -2,14 +2,13 @@
   hosts: all
   become: true
   vars:
-    dossier: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
     java_packages:
       - openjdk-25-jre-headless
     jenkins_domaine: jenkins.test.formationdevops.xyz
     jenkins_admin_mot_de_passe: mot-de-passe-de-test
     jenkins_keystore_mot_de_passe: keystore-de-test
-    jenkins_ca_certificat: "{{ lookup('ansible.builtin.file', dossier ~ '/ca-test.crt') }}"
-    jenkins_ca_cle: "{{ lookup('ansible.builtin.file', dossier ~ '/ca-test.key') }}"
+    # Là où prepare.yml a livré le certificat de test, comme le ferait la PKI.
+    jenkins_certificat_dossier: /srv/pki/emis/jenkins.test.formationdevops.xyz
     jenkins_ouvrir_pare_feu: false
   pre_tasks:
     - name: La liste des paquets, à jour (le rôle Java ne le fait pas)

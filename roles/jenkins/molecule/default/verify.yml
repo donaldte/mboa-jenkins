@@ -6,18 +6,21 @@
     domaine: jenkins.test.formationdevops.xyz
   tasks:
     - name: Java lit le keystore
-      ansible.builtin.command: keytool -list -keystore /var/lib/jenkins/jenkins.p12 -storepass keystore-de-test
+      ansible.builtin.command: keytool -list -v -keystore /var/lib/jenkins/jenkins.p12 -storepass keystore-de-test
       register: jenkins_keystore
       changed_when: false
 
-    - name: Il contient la clé et le certificat de Jenkins
+    - name: Il contient la clé de Jenkins, avec son certificat et l'intermédiaire (une chaîne de 2)
       ansible.builtin.assert:
-        that: "'jenkins, ' in jenkins_keystore.stdout and 'PrivateKeyEntry' in jenkins_keystore.stdout"
+        that:
+          - "'Alias name: jenkins' in jenkins_keystore.stdout"
+          - "'PrivateKeyEntry' in jenkins_keystore.stdout"
+          - "'Certificate chain length: 2' in jenkins_keystore.stdout"
 
-    - name: Le certificat de l'autorité de test
+    - name: La racine de test, seule (comme le navigateur, qui ne connaît que la racine)
       ansible.builtin.copy:
-        src: "{{ dossier }}/ca-test.crt"
-        dest: /tmp/ca-test.crt
+        src: "{{ dossier }}/racine-test.crt"
+        dest: /tmp/racine-test.crt
         mode: "0644"
 
     - name: Le nom de Jenkins mène au conteneur
@@ -26,10 +29,10 @@
         line: "127.0.0.1 {{ domaine }}"
         unsafe_writes: true  # /etc/hosts est monté par Docker : on écrit en place
 
-    - name: HTTPS, certificat vérifié, et connexion avec le compte admin
+    - name: HTTPS, chaîne vérifiée jusqu'à la racine, et connexion avec le compte admin
       ansible.builtin.uri:
         url: "https://{{ domaine }}:8443/whoAmI/api/json"
-        ca_path: /tmp/ca-test.crt
+        ca_path: /tmp/racine-test.crt
         url_username: admin
         url_password: mot-de-passe-de-test
         force_basic_auth: true
@@ -47,5 +50,5 @@
     - name: Sans mot de passe, on n'entre pas (403)
       ansible.builtin.uri:
         url: "https://{{ domaine }}:8443/manage/"
-        ca_path: /tmp/ca-test.crt
+        ca_path: /tmp/racine-test.crt
         status_code: 403

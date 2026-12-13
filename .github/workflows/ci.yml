@@ -26,14 +26,20 @@ jobs:
       - name: Les collections et le rôle de Galaxy
         run: ansible-galaxy install -r requirements.yml
 
-      - name: Les secrets sont chiffrés
+      - name: Le coffre est chiffré
         run: |
-          for fichier in pki/mboa-ca.key group_vars/all/vault.yml; do
-            if ! head -n 1 "$fichier" | grep -q "^\$ANSIBLE_VAULT"; then
-              echo "::error file=$fichier::$fichier n'est pas chiffré : ansible-vault encrypt $fichier"
-              exit 1
-            fi
-          done
+          if ! head -n 1 group_vars/all/vault.yml | grep -q "^\$ANSIBLE_VAULT"; then
+            echo "::error file=group_vars/all/vault.yml::le coffre n'est pas chiffré : ansible-vault encrypt group_vars/all/vault.yml"
+            exit 1
+          fi
+
+      # Le certificat de Jenkins vient de la PKI : plus aucune clé ne doit vivre dans ce dépôt.
+      - name: Aucune clé privée en clair dans le dépôt
+        run: |
+          if git grep -l -e "-----BEGIN .*PRIVATE KEY-----"; then
+            echo "::error::une clé privée en clair est dans le dépôt"
+            exit 1
+          fi
 
       - name: ansible-lint
         run: ansible-lint

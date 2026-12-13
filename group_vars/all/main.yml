@@ -7,7 +7,7 @@ jenkins_domaine: "jenkins.{{ inventory_hostname }}.formationdevops.xyz"
 
 # Le bandeau en haut de Jenkins : on voit tout de suite si on est en préproduction.
 jenkins_message: "Jenkins de Mboa Market · {{ env_nom }}"
-
+jenkins_certificat_dossier: "/srv/pki/emis/{{ jenkins_domaine }}"
 # L'autorité de certification de Mboa Market : son certificat (public) et sa clé (chiffrée par Vault).
-jenkins_ca_certificat: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/pki/mboa-ca.crt') }}"
-jenkins_ca_cle: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/pki/mboa-ca.key') }}"
+# jenkins_ca_certificat: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/pki/mboa-ca.crt') }}"
+# jenkins_ca_cle: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/pki/mboa-ca.key') }}"

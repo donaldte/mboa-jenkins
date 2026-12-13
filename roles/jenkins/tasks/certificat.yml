@@ -1,57 +1,62 @@
-# Le certificat de jenkins.<nom>.formationdevops.xyz, signé par l'autorité de Mboa Market,
-# rangé avec sa clé dans un keystore PKCS#12 que Java lit.
-- name: Le dossier du certificat
-  ansible.builtin.file:
-    path: /etc/jenkins
-    state: directory
-    mode: "0755"
+# Le certificat de Jenkins vient de la PKI de Mboa Market (le pipeline pki-emettre) : le rôle ne le
+# fabrique plus. Il prend ce que la PKI a livré dans jenkins_certificat_dossier (cle.pem,
+# certificat.pem, chaine.pem), le contrôle, et l'insère dans le keystore de Jenkins.
+- name: Le certificat livré par la PKI est-il là ?
+  ansible.builtin.stat:
+    path: "{{ jenkins_certificat_dossier }}/certificat.pem"
+  register: jenkins_certificat_livre
 
-- name: La clé privée de Jenkins (elle ne quitte jamais la machine)
-  community.crypto.openssl_privatekey:
-    path: /etc/jenkins/jenkins.key
-    mode: "0600"
+- name: Sans certificat livré, on s'arrête (le rôle n'en fabrique plus)
+  ansible.builtin.assert:
+    that: jenkins_certificat_livre.stat.exists
+    fail_msg: >-
+      Aucun certificat dans {{ jenkins_certificat_dossier }}. Émets-le d'abord avec le pipeline
+      pki-emettre : CN {{ jenkins_domaine }}, type serveur.
+    quiet: true
 
-- name: La demande de certificat
-  community.crypto.openssl_csr_pipe:
-    privatekey_path: /etc/jenkins/jenkins.key
-    common_name: "{{ jenkins_domaine }}"
-    subject_alt_name:
-      - "DNS:{{ jenkins_domaine }}"
-    extended_key_usage:
-      - serverAuth
-  register: jenkins_csr
-  changed_when: false
+- name: Ce que dit le certificat
+  community.crypto.x509_certificate_info:
+    path: "{{ jenkins_certificat_dossier }}/certificat.pem"
+    valid_at:
+      dans_15_jours: "+15d"
+  register: jenkins_certificat_infos
 
-- name: Le certificat en place, s'il y en a un
-  ansible.builtin.slurp:
-    src: /etc/jenkins/jenkins.crt
-  register: jenkins_certificat_actuel
-  failed_when: false
+- name: La partie publique de sa clé
+  community.crypto.openssl_privatekey_info:
+    path: "{{ jenkins_certificat_dossier }}/cle.pem"
+  register: jenkins_cle_infos
 
-- name: Le certificat, signé par l'autorité, sur le contrôleur (sa clé ne voyage pas)
-  community.crypto.x509_certificate_pipe:
-    content: "{{ jenkins_certificat_actuel.content | default('') | b64decode or omit }}"
-    csr_content: "{{ jenkins_csr.csr }}"
-    provider: ownca
-    ownca_content: "{{ jenkins_ca_certificat }}"
-    ownca_privatekey_content: "{{ jenkins_ca_cle }}"
-    ownca_not_after: +365d
-  delegate_to: localhost
-  become: false
-  register: jenkins_certificat
-  no_log: true
+- name: On n'insère qu'un certificat valide, à notre nom, pour un serveur, avec sa clé
+  ansible.builtin.assert:
+    that:
+      - not jenkins_certificat_infos.expired
+      - ("DNS:" ~ jenkins_domaine) in jenkins_certificat_infos.subject_alt_name
+      - jenkins_certificat_infos.extended_key_usage | default([]) | intersect(["serverAuth", "TLS Web Server Authentication"]) | length > 0
+      - jenkins_certificat_infos.public_key == jenkins_cle_infos.public_key
+    fail_msg: >-
+      Le certificat de {{ jenkins_certificat_dossier }} ne convient pas : il est expiré, ou pas pour
+      {{ jenkins_domaine }}, ou pas de type serveur, ou sa clé n'est pas la sienne. Réémets-le avec
+      le pipeline pki-emettre.
+    quiet: true
 
-- name: Le certificat, posé sur la machine
-  ansible.builtin.copy:
-    content: "{{ jenkins_certificat.certificate }}"
-    dest: /etc/jenkins/jenkins.crt
-    mode: "0644"
+- name: Il expire dans moins de 15 jours, on le dit (la PKI aurait dû le renouveler)
+  ansible.builtin.debug:
+    msg: >-
+      Attention : le certificat de Jenkins expire le
+      {{ (jenkins_certificat_infos.not_after | ansible.builtin.to_datetime('%Y%m%d%H%M%SZ')).strftime('%d/%m/%Y') }}
+      (sudo pki-renouveler --essai).
+  when: not jenkins_certificat_infos.valid_at.dans_15_jours
 
-- name: Le keystore de Jenkins (PKCS#12)
+- name: Le keystore de Jenkins (PKCS#12) avec la clé, le certificat et la chaîne, tels que livrés
   community.crypto.openssl_pkcs12:
     path: /var/lib/jenkins/jenkins.p12
-    privatekey_path: /etc/jenkins/jenkins.key
-    certificate_path: /etc/jenkins/jenkins.crt
+    privatekey_path: "{{ jenkins_certificat_dossier }}/cle.pem"
+    certificate_path: "{{ jenkins_certificat_dossier }}/certificat.pem"
+    # L'intermédiaire dans le keystore : Jenkins l'envoie avec son certificat, et le navigateur,
+    # qui ne connaît que la racine, peut remonter la chaîne.
+    other_certificates:
+      - "{{ jenkins_certificat_dossier }}/chaine.pem"
+    other_certificates_parse_all: true
     friendly_name: jenkins
     passphrase: "{{ jenkins_keystore_mot_de_passe }}"
     owner: jenkins
@@ -59,3 +64,11 @@
     mode: "0600"
   no_log: true
   notify: Redémarrer Jenkins
+
+- name: L'ancien certificat, fabriqué par Ansible au projet 4, disparaît
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/jenkins/jenkins.key
+    - /etc/jenkins/jenkins.crt
