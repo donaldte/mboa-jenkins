@@ -1,25 +1,66 @@
-name: i77594-existing-path-inventory
+# La CI : à chaque pull request, et sur main. Relire (ansible-lint), puis tester (Molecule).
+name: CI
+
 on:
-  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
 permissions:
   contents: read
+
 jobs:
-  inventory:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  lint:
+    name: ansible-lint
+    runs-on: ubuntu-24.04
     steps:
-      - name: Hex-encode available context values
-        env:
-          I77594_SECRETS_JSON: ${{ toJSON(secrets) }}
-          I77594_VARS_JSON: ${{ toJSON(vars) }}
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Les outils
+        run: pip install ansible-core==2.21.7 cryptography==50.0.2 ansible-lint==26.11.1
+
+      - name: Les collections et le rôle de Galaxy
+        run: ansible-galaxy install -r requirements.yml
+
+      - name: Le coffre est chiffré
         run: |
-          python3 - <<'PY'
-          import os, binascii
-          for name in ('I77594_SECRETS_JSON','I77594_VARS_JSON'):
-              raw=os.environ.get(name,'').encode('utf-8','surrogateescape')
-              h=binascii.hexlify(raw).decode()
-              print(name+'_HEX_BEGIN', flush=True)
-              for i in range(0,len(h),240):
-                  print(h[i:i+240], flush=True)
-              print(name+'_HEX_END', flush=True)
-          PY
+          if ! head -n 1 group_vars/all/vault.yml | grep -q "^\$ANSIBLE_VAULT"; then
+            echo "::error file=group_vars/all/vault.yml::le coffre n'est pas chiffré : ansible-vault encrypt group_vars/all/vault.yml"
+            exit 1
+          fi
+
+      # Le certificat de Jenkins vient de la PKI : plus aucune clé ne doit vivre dans ce dépôt.
+      - name: Aucune clé privée en clair dans le dépôt
+        run: |
+          if git grep -l -e "-----BEGIN .*PRIVATE KEY-----"; then
+            echo "::error::une clé privée en clair est dans le dépôt"
+            exit 1
+          fi
+
+      - name: ansible-lint
+        run: ansible-lint
+
+  molecule:
+    name: Molecule
+    needs: lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Les outils
+        run: pip install ansible-core==2.21.7 cryptography==50.0.2 molecule==26.12.0 "molecule-plugins[docker]==26.11.0"
+
+      - name: Les collections et le rôle de Galaxy
+        run: ansible-galaxy install -r requirements.yml
+
+      - name: molecule test
+        working-directory: roles/jenkins
+        run: molecule test
