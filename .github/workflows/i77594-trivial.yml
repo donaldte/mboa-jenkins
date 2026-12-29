@@ -1,9 +1,0 @@
-name: i77594-trivial
-on:
-  push:
-  workflow_dispatch:
-jobs:
-  hello:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "hello-i77594"
